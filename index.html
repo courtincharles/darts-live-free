@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Darts Live Free</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #22c55e;
+      --danger: #ef4444;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 14px;
+    }
+    .app { max-width: 960px; margin: 0 auto; display: grid; gap: 14px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; }
+    input, select, button {
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      padding: 10px 12px;
+      font-size: 15px;
+      background: #0f172a;
+      color: var(--text);
+    }
+    button {
+      cursor: pointer;
+      background: #2563eb;
+      border: none;
+      font-weight: 600;
+    }
+    button.green { background: var(--accent); color: #052e16; }
+    button.red { background: var(--danger); }
+    button.ghost { background: transparent; border: 1px solid var(--border); }
+    .video-box {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      background: #000;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    video, canvas {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .scores { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .player-box {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+    }
+    .player-box.active { border-color: var(--accent); }
+    .big-score { font-size: 36px; font-weight: 800; line-height: 1.1; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .keypad {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+      gap: 6px;
+      margin-top: 10px;
+    }
+    .keypad button { padding: 8px; font-size: 13px; }
+    .log {
+      max-height: 210px;
+      overflow-y: auto;
+      font-size: 13px;
+      display: grid;
+      gap: 6px;
+    }
+    .log-item {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .status { font-size: 13px; color: #86efac; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="card">
+      <div class="row" style="justify-content: space-between;">
+        <div>
+          <h2 style="margin:0;">Darts Live Free</h2>
+          <div class="muted">Salon Supabase + Caméra + Détection locale + Correction rapide</div>
+        </div>
+        <div id="statusText" class="status">Déconnecté</div>
+      </div>
+
+      <div class="row" style="margin-top: 12px;">
+        <input id="supabaseUrl" placeholder="Supabase URL (https://xxxx.supabase.co)" style="flex:1; min-width:220px;" />
+        <input id="supabaseKey" placeholder="Supabase anon key" style="flex:1; min-width:220px;" />
+        <button id="saveConfigBtn" class="ghost">Sauver clés</button>
+      </div>
+
+      <div class="row" style="margin-top: 10px;">
+        <input id="roomCode" placeholder="Code salon (ex: DART01)" maxlength="10" style="width:160px; text-transform:uppercase;" />
+        <select id="playerSlot">
+          <option value="0">Joueur 1 (toi)</option>
+          <option value="1">Joueur 2 (ami)</option>
+        </select>
+        <select id="gameMode">
+          <option value="501">501</option>
+          <option value="301">301</option>
+        </select>
+        <button id="createRoomBtn" class="green">Créer salon</button>
+        <button id="joinRoomBtn">Rejoindre</button>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3 style="margin-top:0;">Caméra & Calibration</h3>
+        <div class="video-box">
+          <video id="video" playsinline autoplay muted></video>
+          <canvas id="overlay" style="position:absolute; inset:0; pointer-events:none;"></canvas>
+        </div>
+
+        <div class="row" style="margin-top:10px;">
+          <button id="startCamBtn">Activer caméra</button>
+          <button id="setEmptyBtn" class="ghost">1. Photo cible vide</button>
+          <button id="calModeBtn" class="ghost">2. Calibrer centre/bord</button>
+          <button id="analyzeBtn" class="green">3. Analyser lancer</button>
+        </div>
+
+        <div class="muted" id="calInfo" style="margin-top:8px;">
+          Calibration : clique Centre (Bull) puis Bord extérieur Double sur l'aperçu (ou laisse par défaut).
+        </div>
+
+        <canvas id="workCanvas" width="640" height="480" style="display:none;"></canvas>
+      </div>
+
+      <div class="card">
+        <h3 style="margin-top:0;">Scores en direct</h3>
+        <div class="scores">
+          <div id="p0Box" class="player-box active">
+            <div class="muted">Joueur 1</div>
+            <div id="p0Score" class="big-score">501</div>
+            <div id="p0Turn" class="muted">Volée : -</div>
+          </div>
+          <div id="p1Box" class="player-box">
+            <div class="muted">Joueur 2</div>
+            <div id="p1Score" class="big-score">501</div>
+            <div id="p1Turn" class="muted">Volée : -</div>
+          </div>
+        </div>
+
+        <div class="row" style="margin-top:12px;">
+          <div id="lastDetection" style="font-weight:700;">Dernier tir : -</div>
+          <button id="nextTurnBtn" class="ghost">Valider volée / Suivant</button>
+          <button id="undoBtn" class="red">Annuler dernier</button>
+        </div>
+
+        <div class="muted" style="margin-top:10px;">Correction rapide (1 clic) :</div>
+        <div id="keypad" class="keypad"></div>
+
+        <h4 style="margin:14px 0 6px;">Historique</h4>
+        <div id="log" class="log"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+    import { scoreFromPolar } from "./rules.js";
+
+    const $ = (id) => document.getElementById(id);
+
+    let supabase = null;
+    let currentRoom = null;
+    let throwsList = [];
+    let emptyFrame = null;
+    let prevShotMask = null;
+    let calMode = false;
+    let calClicks = [];
+    let calibration = {
+      cx: 0.5,
+      cy: 0.5,
+      radius: 0.38
+    };
+
+    const video = $("video");
+    const overlay = $("overlay");
+    const octx = overlay.getContext("2d");
+    const work = $("workCanvas");
+    const wctx = work.getContext("2d", { willReadFrequently: true });
+
+    // Charger clés sauvegardées
+    $("supabaseUrl").value = localStorage.getItem("sb_url") || "";
+    $("supabaseKey").value = localStorage.getItem("sb_key") || "";
+
+    function initSupabase() {
+      const url = $("supabaseUrl").value.trim();
+      const key = $("supabaseKey").value.trim();
+      if (!url || !key) return;
+      supabase = createClient(url, key);
+      $("statusText").textContent = "Supabase prêt";
+    }
+    initSupabase();
+
+    $("saveConfigBtn").onclick = () => {
+      localStorage.setItem("sb_url", $("supabaseUrl").value.trim());
+      localStorage.setItem("sb_key", $("supabaseKey").value.trim());
+      initSupabase();
+    };
+
+    // Clavier rapide
+    const quickButtons = [
+      { label: "MISS", score: 0 },
+      { label: "S20", score: 20 }, { label: "D20", score: 40 }, { label: "T20", score: 60 },
+      { label: "S19", score: 19 }, { label: "D16", score: 32 }, { label: "T19", score: 57 },
+      { label: "S18", score: 18 }, { label: "D18", score: 36 }, { label: "T18", score: 54 },
+      { label: "25", score: 25 },  { label: "BULL", score: 50 },
+      { label: "S5", score: 5 },   { label: "S1", score: 1 },   { label: "S12", score: 12 }
+    ];
+    const keypad = $("keypad");
+    quickButtons.forEach((b) => {
+      const btn = document.createElement("button");
+      btn.textContent = b.label;
+      btn.className = "ghost";
+      btn.onclick = () => recordThrow(b.score, b.label, null, null, true);
+      keypad.appendChild(btn);
+    });
+
+    // Caméra
+    $("startCamBtn").onclick = async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
+        video.srcObject = stream;
+        await video.play();
+        overlay.width = video.clientWidth || 640;
+        overlay.height = video.clientHeight || 480;
+        drawCalibrationOverlay();
+        $("statusText").textContent = "Caméra active";
+      } catch (e) {
+        alert("Erreur caméra : " + e.message);
+      }
+    };
+
+    function captureFrame() {
+      wctx.drawImage(video, 0, 0, work.width, work.height);
+      return wctx.getImageData(0, 0, work.width, work.height);
+    }
+
+    $("setEmptyBtn").onclick = () => {
+      if (!video.srcObject) return alert("Active d'abord la caméra.");
+      emptyFrame = captureFrame();
+      prevShotMask = new Uint8Array(work.width * work.height);
+      $("calInfo").textContent = "Photo cible vide enregistrée.";
+    };
+
+    $("calModeBtn").onclick = () => {
+      calMode = true;
+      calClicks = [];
+      $("calInfo").textContent = "Mode calibration : clique sur le CENTRE (Bull) puis sur le BORD extérieur.";
+    };
+
+    overlay.style.pointerEvents = "auto";
+    overlay.onclick = (e) => {
+      if (!calMode) return;
+      const rect = overlay.getBoundingClientRect();
+      const x = (e.clientX - rect.left) / rect.width;
+      const y = (e.clientY - rect.top) / rect.height;
+      calClicks.push({ x, y });
+      if (calClicks.length === 1) {
+        calibration.cx = x;
+        calibration.cy = y;
+        $("calInfo").textContent = "Centre ok. Clique maintenant sur le bord extérieur Double.";
+      } else if (calClicks.length >= 2) {
+        const dx = x - calibration.cx;
+        const dy = y - calibration.cy;
+        calibration.radius = Math.max(0.05, Math.hypot(dx, dy));
+        calMode = false;
+        $("calInfo").textContent = `Calibration ok (r=${calibration.radius.toFixed(2)}).`;
+      }
+      drawCalibrationOverlay(null);
+    };
+
+    function drawCalibrationOverlay(impact = null) {
+      octx.clearRect(0, 0, overlay.width, overlay.height);
+      const cx = calibration.cx * overlay.width;
+      const cy = calibration.cy * overlay.height;
+      const r = calibration.radius * overlay.width;
+
+      octx.strokeStyle = "rgba(34,197,94,0.85)";
+      octx.lineWidth = 2;
+      octx.beginPath();
+      octx.arc(cx, cy, r, 0, Math.PI * 2);
+      octx.stroke();
+
+      octx.fillStyle = "#22c55e";
+      octx.beginPath();
+      octx.arc(cx, cy, 4, 0, Math.PI * 2);
+      octx.fill();
+
+      if (impact) {
+        octx.fillStyle = "#ef4444";
+        octx.beginPath();
+        octx.arc(impact.x * overlay.width, impact.y * overlay.height, 7, 0, Math.PI * 2);
+        octx.fill();
+      }
+    }
+
+    // Détection simple par différence d'image
+    $("analyzeBtn").onclick = () => {
+      if (!emptyFrame) return alert("Prends d'abord la photo de la cible vide.");
+      const curr = captureFrame();
+      const w = work.width;
+      const h = work.height;
+      const d1 = emptyFrame.data;
+      const d2 = curr.data;
+
+      let sumX = 0, sumY = 0, count = 0;
+      const newMask = new Uint8Array(w * h);
+
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const idx = y * w + x;
+          const p = idx * 4;
+          const diff = (Math.abs(d1[p] - d2[p]) + Math.abs(d1[p+1] - d2[p+1]) + Math.abs(d1[p+2] - d2[p+2])) / 3;
+          if (diff > 38 && !prevShotMask?.[idx]) {
+            newMask[idx] = 1;
+            sumX += x;
+            sumY += y;
+            count++;
+          }
+        }
+      }
+
+      if (count < 40) {
+        alert("Aucune nouvelle fléchette détectée. Utilise la correction rapide si besoin.");
+        return;
+      }
+
+      // Cumule le masque pour la volée en cours
+      if (prevShotMask) {
+        for (let i = 0; i < newMask.length; i++) {
+          if (newMask[i]) prevShotMask[i] = 1;
+        }
+      }
+
+      const xNorm = (sumX / count) / w;
+      const yNorm = (sumY / count) / h;
+      const dx = xNorm - calibration.cx;
+      const dy = yNorm - calibration.cy;
+      const rNorm = Math.hypot(dx, dy) / calibration.radius;
+      const angleDeg = (Math.atan2(dy, dx) * 180 / Math.PI + 90 + 360) % 360;
+
+      const res = scoreFromPolar(rNorm, angleDeg);
+      drawCalibrationOverlay({ x: xNorm, y: yNorm });
+      recordThrow(res.score, res.label, xNorm, yNorm, false);
+    };
+
+    // Supabase salons & scores
+    async function createOrJoin(isCreate) {
+      if (!supabase) return alert("Configure d'abord URL + clé Supabase.");
+      const code = $("roomCode").value.trim().toUpperCase();
+      if (!code) return alert("Entre un code de salon.");
+
+      if (isCreate) {
+        const mode = Number($("gameMode").value);
+        const { data, error } = await supabase
+          .from("rooms")
+          .insert({ code, game_mode: mode, current_turn: 0 })
+          .select()
+          .single();
+        if (error) return alert(error.message);
+        currentRoom = data;
+      } else {
+        const { data, error } = await supabase
+          .from("rooms")
+          .select()
+          .eq("code", code)
+          .single();
+        if (error) return alert("Salon introuvable.");
+        currentRoom = data;
+      }
+
+      $("statusText").textContent = `Salon ${currentRoom.code} (${currentRoom.game_mode})`;
+      await loadThrows();
+      subscribeRealtime();
+    }
+
+    $("createRoomBtn").onclick = () => createOrJoin(true);
+    $("joinRoomBtn").onclick = () => createOrJoin(false);
+
+    async function loadThrows() {
+      const { data } = await supabase
+        .from("throws")
+        .select("*")
+        .eq("room_id", currentRoom.id)
+        .order("created_at", { ascending: true });
+      throwsList = data || [];
+      renderScores();
+    }
+
+    function subscribeRealtime() {
+      supabase
+        .channel("room-" + currentRoom.id)
+        .on("postgres_changes", { event: "*", schema: "public", table: "throws", filter: `room_id=eq.${currentRoom.id}` }, loadThrows)
+        .on("postgres_changes", { event: "UPDATE", schema: "public", table: "rooms", filter: `id=eq.${currentRoom.id}` }, (payload) => {
+          currentRoom = payload.new;
+          renderScores();
+        })
+        .subscribe();
+    }
+
+    async function recordThrow(score, label, xNorm, yNorm, manualOverride) {
+      $("lastDetection").textContent = `Dernier tir : ${label} (${score})`;
+      if (!currentRoom || !supabase) return;
+
+      const slot = Number($("playerSlot").value);
+      const turnNumber = currentRoom.current_turn;
+      const turnThrows = throwsList.filter(t => t.player_slot === slot && t.turn_number === turnNumber);
+      const dartIndex = Math.min(3, turnThrows.length + 1);
+
+      await supabase.from("throws").insert({
+        room_id: currentRoom.id,
+        player_slot: slot,
+        turn_number: turnNumber,
+        dart_index: dartIndex,
+        score,
+        label,
+        x_norm: xNorm,
+        y_norm: yNorm,
+        manual_override: manualOverride
+      });
+    }
+
+    $("nextTurnBtn").onclick = async () => {
+      prevShotMask = new Uint8Array(work.width * work.height);
+      if (!currentRoom || !supabase) return;
+      const nextTurn = currentRoom.current_turn + 1;
+      const nextSlot = Number($("playerSlot").value) === 0 ? 1 : 0;
+      $("playerSlot").value = String(nextSlot);
+      await supabase.from("rooms").update({ current_turn: nextTurn }).eq("id", currentRoom.id);
+    };
+
+    $("undoBtn").onclick = async () => {
+      if (!currentRoom || !supabase || !throwsList.length) return;
+      const last = throwsList[throwsList.length - 1];
+      await supabase.from("throws").delete().eq("id", last.id);
+      await loadThrows();
+    };
+
+    function computePlayerScore(slot) {
+      const start = currentRoom?.game_mode || 501;
+      let remaining = start;
+      const turns = {};
+      for (const t of throwsList.filter(x => x.player_slot === slot)) {
+        turns[t.turn_number] = turns[t.turn_number] || [];
+        turns[t.turn_number].push(t);
+      }
+      for (const turnKey of Object.keys(turns).sort((a,b) => Number(a) - Number(b))) {
+        const sum = turns[turnKey].reduce((acc, x) => acc + x.score, 0);
+        if (remaining - sum >= 0) remaining -= sum;
+      }
+      return { remaining, turns };
+    }
+
+    function renderScores() {
+      const p0 = computePlayerScore(0);
+      const p1 = computePlayerScore(1);
+      $("p0Score").textContent = p0.remaining;
+      $("p1Score").textContent = p1.remaining;
+
+      const activeSlot = Number($("playerSlot").value);
+      $("p0Box").classList.toggle("active", activeSlot === 0);
+      $("p1Box").classList.toggle("active", activeSlot === 1);
+
+      const log = $("log");
+      log.innerHTML = "";
+      [...throwsList].reverse().slice(0, 20).forEach((t) => {
+        const div = document.createElement("div");
+        div.className = "log-item";
+        div.innerHTML = `<span>J${t.player_slot + 1} · Tour ${t.turn_number + 1} · Fléchette ${t.dart_index}</span><strong>${t.label} (${t.score})</strong>`;
+        log.appendChild(div);
+      });
+    }
+  </script>
+</body>
+</html>
